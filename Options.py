@@ -41,7 +41,7 @@ RiskFreeRateByDaysTillMaturity = {
 
 async def priceAPI(index: int, instrument: str):
     async with aiohttp.ClientSession() as session:
-        async with session.get(f"https://test.deribit.com/api/v2/public/get_last_trades_by_instrument?count=1&instrument_name={instrument}") as response:
+        async with session.get(f"https://test.deribit.com/api/v2/public/get_last_trades_by_instrument?count=1&instrument_name={instrument}", proxy = st.secrets["Proxy"]["http"]) as response:
             try:
                 if response.status == 200 or response.status == 403:
                     data = await response.json()
@@ -109,7 +109,7 @@ async def main():
         progress_text = "Initializing data collection..."
         global my_bar
         my_bar = st.progress(0, text=progress_text)
-        OptionsList = requests.get(url = "https://test.deribit.com/api/v2/public/get_instruments?currency=BTC&expired=false&kind=option")
+        OptionsList = requests.get(url = "https://test.deribit.com/api/v2/public/get_instruments?currency=BTC&expired=false&kind=option", proxies = st.secrets["Proxy"])
         if OptionsList.status_code != 200:
             st.write(f"Connection to Deribit failed: {OptionsList.status_code} - {OptionsList.reason}")
             return
