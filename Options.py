@@ -109,7 +109,7 @@ async def main():
         progress_text = "Initializing data collection..."
         global my_bar
         my_bar = st.progress(0, text=progress_text)
-        OptionsList = requests.get(url = "https://test.deribit.com/api/v2/public/get_instruments?currency=BTC&expired=false&kind=option", proxies = st.secrets["Proxy"])
+        OptionsList = requests.get(url = "https://test.deribit.com/api/v2/public/get_instruments?currency=BTC&expired=false&kind=option", proxies = dict(st.secrets["Proxy"]))
         if OptionsList.status_code != 200:
             st.write(f"Connection to Deribit failed: {OptionsList.status_code} - {OptionsList.reason}")
             return
