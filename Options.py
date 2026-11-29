@@ -28,6 +28,7 @@ global my_bar
 global InstrumentsToPlay
 global SaleTimes
 global StartTimeOfCalls
+global Proxy
 
 RiskFreeRateByDaysTillMaturity = {
     28: 0.0,
@@ -40,8 +41,9 @@ RiskFreeRateByDaysTillMaturity = {
 }
 
 async def priceAPI(index: int, instrument: str):
+    global Proxy
     async with aiohttp.ClientSession() as session:
-        async with session.get(f"https://test.deribit.com/api/v2/public/get_last_trades_by_instrument?count=1&instrument_name={instrument}", proxy = st.secrets["Proxy"]["http"]) as response:
+        async with session.get(f"https://test.deribit.com/api/v2/public/get_last_trades_by_instrument?count=1&instrument_name={instrument}", proxy = Proxy) as response:
             try:
                 if response.status == 200 or response.status == 403:
                     data = await response.json()
@@ -69,6 +71,14 @@ async def GabagoolCollect():
         GabagoolCollections += 1
     status = GabagoolCollections/(InstrumentsToPlay)
     my_bar.progress(status, text=f"Collecting data... (Estimated Time to Complete: {math.ceil(((time.time()-StartTimeSfCalls)/status)*(1.0-status))} Seconds)")
+
+async def GetProxies() -> list:
+    try:
+        proxies = pd.read_json("https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.json")
+        return proxies["proxy"].to_list()
+    except Exception:
+        await asyncio.sleep(1)
+        return GetProxies()
 
 async def GetRiskFreeRate():
     year = datetime.now().year
@@ -109,9 +119,20 @@ async def main():
         progress_text = "Initializing data collection..."
         global my_bar
         my_bar = st.progress(0, text=progress_text)
-        OptionsList = requests.get(url = "https://test.deribit.com/api/v2/public/get_instruments?currency=BTC&expired=false&kind=option", proxies = dict(st.secrets["Proxy"]))
-        if OptionsList.status_code != 200:
-            st.write(f"Connection to Deribit failed: {OptionsList.status_code} - {OptionsList.reason}")
+        proxies = GetProxies()
+        ProxyFailCount = 0
+        OptionsList = None
+        global Proxy
+        Proxy = ""
+        for instance in proxies:
+            OptionsList = requests.get(url = "https://test.deribit.com/api/v2/public/get_instruments?currency=BTC&expired=false&kind=option", proxies = dict(zip("http", instance)))
+            if OptionsList.status_code == 200:
+                Proxy = instance
+                break
+            else:
+                ProxyFailCount +=1
+        if ProxyFailCount == len(proxies):
+            st.write(f"Connection to Deribit failed")
             return
         OptionsList = json.loads(OptionsList.text)["result"]
         instruments = []
