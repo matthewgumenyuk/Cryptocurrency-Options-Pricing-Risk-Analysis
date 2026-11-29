@@ -72,7 +72,7 @@ async def GabagoolCollect():
     status = GabagoolCollections/(InstrumentsToPlay)
     my_bar.progress(status, text=f"Collecting data... (Estimated Time to Complete: {math.ceil(((time.time()-StartTimeSfCalls)/status)*(1.0-status))} Seconds)")
 
-async def GetProxies() -> list:
+async def GetProxies():
     try:
         proxies = pd.read_json("https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.json")
         return proxies["proxy"].to_list()
