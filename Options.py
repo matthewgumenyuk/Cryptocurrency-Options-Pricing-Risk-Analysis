@@ -119,7 +119,7 @@ async def main():
         progress_text = "Initializing data collection..."
         global my_bar
         my_bar = st.progress(0, text=progress_text)
-        proxies = GetProxies()
+        proxies = await GetProxies()
         ProxyFailCount = 0
         OptionsList = None
         global Proxy
