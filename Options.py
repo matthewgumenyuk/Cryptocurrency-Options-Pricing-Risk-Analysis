@@ -15,9 +15,12 @@ import plotly.graph_objects as graph
 import numpy as np
 from scipy.interpolate import griddata
 from sklearn.neighbors import LocalOutlierFactor
+import xml.etree.ElementTree as ET
+import random
 # python -m streamlit run "C:\Users\gumen\OneDrive\Desktop\Options.py"
 '''
 Bitcoin Option Analysis
+Note: The attempts to use the Deribit API in Streamlit cloud fail without using random proxies. Thus, this process is currently slow and will be further updated to accomodate.
 '''
 
 global market_prices
@@ -28,7 +31,9 @@ global my_bar
 global InstrumentsToPlay
 global SaleTimes
 global StartTimeOfCalls
-global Proxy
+global Enforcers
+global EnforcersMIA
+global EachOptionDataRecieved
 
 RiskFreeRateByDaysTillMaturity = {
     28: 0.0,
@@ -39,29 +44,48 @@ RiskFreeRateByDaysTillMaturity = {
     182: 0.0,
     364: 0.0,
 }
+GoodProxy = []
 
-async def priceAPI(index: int, instrument: str):
-    global Proxy
-    async with aiohttp.ClientSession() as session:
-        async with session.get(f"https://test.deribit.com/api/v2/public/get_last_trades_by_instrument?count=1&instrument_name={instrument}", proxy = Proxy) as response:
-            try:
-                if response.status == 200 or response.status == 403:
-                    data = await response.json()
-                    if "result" in data.keys():
-                        if (data["result"].get("has_more") == True):
-                            data = eval(str(data["result"].get("trades")[0]))
-                            market_prices[index] = data.get("index_price")*data.get("mark_price")
-                            BitcoinMarketPrice[index] = data.get("index_price")
-                            iv[index] = data.get("iv")/100
-                            SaleTimes[index] = datetime.fromtimestamp(data.get("timestamp")/1000).astimezone()
-                    await GabagoolCollect()
-                elif response.status == 429:
-                    await asyncio.sleep(1)
-                    await priceAPI(index, instrument)
-                else:
-                    st.write(f"An API request failed with status code: {response.status} - {response.reason}")
-            except Exception as e:
-                pass
+async def priceAPI(Proxy: str, index: int, instrument: str):
+    global GoodProxy
+    if GoodProxy != []:
+        Proxy = GoodProxy[random.randint(0, len(GoodProxy)-1)]
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(f"https://test.deribit.com/api/v2/public/get_last_trades_by_instrument?count=1&instrument_name={instrument}", proxy=Proxy) as response:
+                try:
+                    if response.status == 200:
+                        data = await response.json()
+                        if "result" in data.keys():
+                            if (data["result"].get("has_more") == True):
+                                data = eval(str(data["result"].get("trades")[0]))
+                                market_prices[index] = data.get("index_price")*data.get("mark_price")
+                                BitcoinMarketPrice[index] = data.get("index_price")
+                                iv[index] = data.get("iv")/100
+                                SaleTimes[index] = datetime.fromtimestamp(data.get("timestamp")/1000).astimezone()
+                        await GabagoolCollect()
+                        GoodProxy.append(Proxy)
+                    elif response.status == 429:
+                        await asyncio.sleep(1)
+                        await priceAPI(Proxy, index, instrument)
+                    elif response.status == 403 or response.status == 451:
+                        raise Exception()
+                    else:
+                        EachOptionDataRecieved[index] = True
+                        st.write(f"An API call failed for reason: {response.reason}")
+                except Exception as e:
+                    if Proxy in Enforcers:
+                        Enforcers.remove(Proxy)
+                    if Proxy in GoodProxy:
+                        GoodProxy.remove(Proxy)
+                    await priceAPI(Enforcers[random.randint(0, len(Enforcers)-1)], index, instrument)
+    except Exception as e:
+        if Proxy in Enforcers:
+            Enforcers.remove(Proxy)
+        if Proxy in GoodProxy:
+            GoodProxy.remove(Proxy)
+        await priceAPI(Enforcers[random.randint(0, len(Enforcers)-1)], index, instrument)
+
 
 
 async def GabagoolCollect():
@@ -72,26 +96,19 @@ async def GabagoolCollect():
     status = GabagoolCollections/(InstrumentsToPlay)
     my_bar.progress(status, text=f"Collecting data... (Estimated Time to Complete: {math.ceil(((time.time()-StartTimeSfCalls)/status)*(1.0-status))} Seconds)")
 
-async def GetProxies():
+def GetProxies() -> list:
     try:
         proxies = pd.read_json("https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.json")
         return proxies["proxy"].to_list()
     except Exception:
-        await asyncio.sleep(1)
+        time.sleep(1)
         return GetProxies()
 
 async def GetRiskFreeRate():
-    year = datetime.now().year
-    df = pd.read_csv(f"https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{year}/all?type=daily_treasury_yield_curve&field_tdr_date_value={year}&page&_format=csv")
-    global RiskFreeRateByDaysTillMaturity
-    RiskFreeRateByDaysTillMaturity[28] = df.iloc[0]["1 Mo"]/100
-    RiskFreeRateByDaysTillMaturity[42] = df.iloc[0]["1.5 Month"]/100
-    RiskFreeRateByDaysTillMaturity[56] = df.iloc[0]["2 Mo"]/100
-    RiskFreeRateByDaysTillMaturity[91] = df.iloc[0]["3 Mo"]/100
-    RiskFreeRateByDaysTillMaturity[119] = df.iloc[0]["4 Mo"]/100
-    RiskFreeRateByDaysTillMaturity[182] = df.iloc[0]["6 Mo"]/100
-    RiskFreeRateByDaysTillMaturity[364] = df.iloc[0]["1 Yr"]/100
-    await GabagoolCollect()
+    async with aiohttp.ClientSession(raise_for_status=True) as s, s.get("https://home.treasury.gov/sites/default/files/interest-rates/yield.xml") as r:
+        c = ET.fromstring(await r.read()).findall(".//G_NEW_DATE")[-1].find(".//G_BC_CAT")
+        RiskFreeRateByDaysTillMaturity.update({d: float(c.findtext(f"BC_{t}")) / 100 for d, t in zip(RiskFreeRateByDaysTillMaturity, ("1MONTH", "1_5MONTH", "2MONTH", "3MONTH", "4MONTH", "6MONTH", "1YEAR"))})
+        await GabagoolCollect()
 
 def BlackSholesCall(S: float, K: float, T: float, r: float, sigma: float) -> float:
     d1 = (math.log(S / K) + (r + (sigma ** 2) / 2) * T) / (sigma * math.sqrt(T))
@@ -119,17 +136,20 @@ async def main():
         progress_text = "Initializing data collection..."
         global my_bar
         my_bar = st.progress(0, text=progress_text)
-        proxies = await GetProxies()
+        proxies = GetProxies()
+        global Enforcers
+        Enforcers = proxies
         ProxyFailCount = 0
         OptionsList = None
         global Proxy
         Proxy = ""
-        for instance in proxies:
+        for instance in Enforcers:
             OptionsList = requests.get(url = "https://test.deribit.com/api/v2/public/get_instruments?currency=BTC&expired=false&kind=option", proxies = dict(zip("http", instance)))
             if OptionsList.status_code == 200:
                 Proxy = instance
                 break
             else:
+                Enforcers.remove(instance)
                 ProxyFailCount +=1
         if ProxyFailCount == len(proxies):
             st.write(f"Connection to Deribit failed")
@@ -139,22 +159,29 @@ async def main():
         strikes = []
         options = []
         expiration_dates = []
-        a = 0
+        NumberofInstruments = 0
         tasks = []
+        
 
         for i in OptionsList:
             if i.get("counter_currency") == "USD":
+                tasks.append(priceAPI(Enforcers[random.randint(0, len(Enforcers)-1)], NumberofInstruments, i.get("instrument_name")))
                 instruments.append(i.get("instrument_name"))
-                tasks.append(priceAPI(a, i.get("instrument_name")))
                 strikes.append(i.get("strike"))
                 options.append(i.get("option_type"))
                 expire = (datetime.fromtimestamp(i.get("expiration_timestamp")/1000) - datetime.now())
                 expiration_dates.append(float(expire.days) + float(expire.seconds/86400))
-                a+=1  
+                NumberofInstruments+=1
         global GabagoolCollections
         GabagoolCollections = 0
         global InstrumentsToPlay
-        InstrumentsToPlay = a+2
+        InstrumentsToPlay = NumberofInstruments+2
+
+        global EnforcersMIA
+        EnforcersMIA = [False] * (len(Enforcers))
+
+        global EachOptionDataRecieved
+        EachOptionDataRecieved = [False] * len(instruments)
 
         init = 0.0
         global market_prices
