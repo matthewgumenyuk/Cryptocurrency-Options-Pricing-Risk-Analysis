@@ -166,7 +166,6 @@ async def main():
         global Enforcers
         Enforcers = proxies
         ProxyFailCount = 0
-        OptionsList = None
         global Proxy
         Proxy = ""
         for instance in Enforcers:
