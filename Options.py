@@ -48,6 +48,7 @@ GoodProxy = []
 
 async def priceAPI(Proxy: str, index: int, instrument: str):
     global GoodProxy
+    global Enforcers
     if GoodProxy != []:
         Proxy = GoodProxy[random.randint(0, len(GoodProxy)-1)]
     try:
@@ -76,12 +77,16 @@ async def priceAPI(Proxy: str, index: int, instrument: str):
                 except Exception as e:
                     if Proxy in Enforcers:
                         Enforcers.remove(Proxy)
+                    if Enforcers == []:
+                        Enforcers = GetProxies()
                     if Proxy in GoodProxy:
                         GoodProxy.remove(Proxy)
                     await priceAPI(Enforcers[random.randint(0, len(Enforcers)-1)], index, instrument)
     except Exception as e:
         if Proxy in Enforcers:
             Enforcers.remove(Proxy)
+        if Enforcers == []:
+            Enforcers = GetProxies()
         if Proxy in GoodProxy:
             GoodProxy.remove(Proxy)
         await priceAPI(Enforcers[random.randint(0, len(Enforcers)-1)], index, instrument)
@@ -91,18 +96,19 @@ async def priceAPI(Proxy: str, index: int, instrument: str):
 async def GabagoolCollect():
     global GabagoolCollections
     global StartTimeSfCalls
+    global Enforcers
     if GabagoolCollections < InstrumentsToPlay:
         GabagoolCollections += 1
     status = GabagoolCollections/(InstrumentsToPlay)
     my_bar.progress(status, text=f"Collecting data... (Estimated Time to Complete: {math.ceil(((time.time()-StartTimeSfCalls)/status)*(1.0-status))} Seconds)")
 
-def GetProxies() -> list:
+async def GetProxies() -> list:
     try:
         proxies = pd.read_json("https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.json")
         return proxies["proxy"].to_list()
     except Exception:
-        time.sleep(1)
-        return GetProxies()
+        await asyncio.sleep(1)
+        return await GetProxies()
 
 async def GetRiskFreeRate():
     async with aiohttp.ClientSession(raise_for_status=True) as s, s.get("https://home.treasury.gov/sites/default/files/interest-rates/yield.xml") as r:
@@ -136,7 +142,7 @@ async def main():
         progress_text = "Initializing data collection..."
         global my_bar
         my_bar = st.progress(0, text=progress_text)
-        proxies = GetProxies()
+        proxies = await GetProxies()
         global Enforcers
         Enforcers = proxies
         ProxyFailCount = 0
@@ -234,11 +240,31 @@ async def main():
                 RiskFreeRate = RiskFreeRateByDaysTillMaturity[key]
                 
             ForwardPrice = Spot * math.exp(RiskFreeRate * TimeToExpiration/365)
-
+            high = 1
+            low = 0
+            stdDev = 0.5
+            previousPrice = 0
             if df.iloc[i]["Option Type"] == "call":
                 df.at[i, "Moneyness"] = 1 - df.at[i, "Strike/Spot"]
                 df.at[i, "Evenness"] = Strike+Price
                 try:
+                    while ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, high) < Price:
+                        high *= 2
+                    black76price = round(ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, stdDev), 2)
+                    priceround = round(Price, 2)
+                    while black76price != priceround:
+                        if black76price > priceround:
+                            high = stdDev
+                            stdDev = (high + low)/2
+                        else:
+                            low = stdDev
+                            stdDev = (high + low)/2
+                        black76price = round(ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, stdDev), 2)
+                        print(black76price, priceround)
+                        previousPrice = black76price
+                        if previousPrice == black76price:
+                            break
+                    df.at[i, "Black-7 IV"] = stdDev
                     df.at[i, "Black Sholes IV"] = ql.blackFormulaImpliedStdDev(ql.Option.Call, Strike, ForwardPrice, Price, math.exp(-RiskFreeRate * TimeToExpiration/365) )
                     df.at[i, "Black Sholes IV (Time Independent)"] = df.at[i, "Black Sholes IV"]/math.sqrt(TimeToExpiration/365)
 
@@ -274,6 +300,24 @@ async def main():
             if df.iloc[i]["Option Type"] == "put":
                 df.at[i, "Moneyness"] =  df.at[i, "Strike/Spot"] - 1
                 try:
+                    while ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, high) < Price:
+                        high *= 2
+                    black76price = round(ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, stdDev), 2)
+                    priceround = round(Price, 2)
+                    while black76price != priceround:
+                        if black76price > priceround:
+                            high = stdDev
+                            stdDev = (high + low)/2
+                        else:
+                            low = stdDev
+                            stdDev = (high + low)/2
+                        black76price = round(ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, stdDev), 2)
+                        print(black76price, priceround)
+                        previousPrice = black76price
+                        if previousPrice == black76price:
+                            break
+
+                    df.at[i, "Black-7 IV"] = stdDev
                     df.at[i, "Black Sholes IV"] = ql.blackFormulaImpliedStdDev(ql.Option.Put, Strike, ForwardPrice, Price, math.exp(-RiskFreeRate * TimeToExpiration/365) )
                     df.at[i, "Black Sholes IV (Time Independent)"] = df.at[i, "Black Sholes IV"]/math.sqrt(TimeToExpiration/365)
 
@@ -291,7 +335,7 @@ async def main():
                     df.at[i, "Bachelier IV"] = ql.bachelierBlackFormulaImpliedVol(ql.Option.Put, Strike, ForwardPrice, Price, math.exp(-RiskFreeRate * TimeToExpiration/365) )
                     df.at[i, "Bachelier IV (Time Independent)"] = df.at[i, "Bachelier IV"] / math.sqrt(TimeToExpiration/365)
 
-                    BachelierData = ql.BachelierCalculator(ql.PlainVanillaPayoff(ql.Option.Call, Strike), ForwardPrice, df.at[i, "Bachelier IV"])
+                    BachelierData = ql.BachelierCalculator(ql.PlainVanillaPayoff(ql.Option.Put, Strike), ForwardPrice, df.at[i, "Bachelier IV"])
                     df.at[i, "Bachelier Vega"] = BachelierData.vega(TimeToExpiration)
                     df.at[i, "Bachelier Theta"] = BachelierData.theta(Spot,TimeToExpiration)
                     df.at[i, "Bachelier Rho"] = BachelierData.rho(TimeToExpiration)
