@@ -263,9 +263,9 @@ async def main():
                             stdDev = (high + low)/2
                         black76price = round(ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365)), 2)
                         print(black76price, priceround)
-                        previousPrice = black76price
                         if previousPrice == black76price:
                             break
+                        previousPrice = black76price
                     df.at[i, "Black-76 IV"] = stdDev * math.sqrt(TimeToExpiration/365)
                     df.at[i, "Black-76 IV (Time Independent)"] = stdDev
                     df.at[i, "Black Sholes IV"] = ql.blackFormulaImpliedStdDev(ql.Option.Call, Strike, ForwardPrice, Price, math.exp(-RiskFreeRate * TimeToExpiration/365) )
@@ -316,9 +316,9 @@ async def main():
                             stdDev = (high + low)/2
                         black76price = round(ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365)), 2)
                         print(black76price, priceround)
-                        previousPrice = black76price
                         if previousPrice == black76price:
                             break
+                        previousPrice = black76price
 
                     df.at[i, "Black-76 IV"] = stdDev * math.sqrt(TimeToExpiration/365)
                     df.at[i, "Black-76 IV (Time Independent)"] = stdDev
