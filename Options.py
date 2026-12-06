@@ -20,6 +20,7 @@ import random
 # python -m streamlit run "C:\Users\gumen\OneDrive\Desktop\Options.py"
 '''
 Bitcoin Option Analysis
+
 Note: The attempts to use the Deribit API in Streamlit cloud fail without using random proxies. Thus, this process is currently slow and will be further updated to accomodate.
 '''
 
@@ -105,7 +106,8 @@ async def GabagoolCollect():
 async def GetProxies() -> list:
     try:
         proxies = pd.read_json("https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.json")
-        return proxies["proxy"].to_list()
+        proxies2 = pd.read_json("https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/https/data.json")
+        return proxies["proxy"].to_list() + proxies2["proxy"].to_list()
     except Exception:
         await asyncio.sleep(1)
         return await GetProxies()
@@ -250,7 +252,7 @@ async def main():
                 try:
                     while ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, high) < Price:
                         high *= 2
-                    black76price = round(ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, stdDev), 2)
+                    black76price = round(ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365)), 2)
                     priceround = round(Price, 2)
                     while black76price != priceround:
                         if black76price > priceround:
@@ -259,12 +261,13 @@ async def main():
                         else:
                             low = stdDev
                             stdDev = (high + low)/2
-                        black76price = round(ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, stdDev), 2)
+                        black76price = round(ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365)), 2)
                         print(black76price, priceround)
                         previousPrice = black76price
                         if previousPrice == black76price:
                             break
-                    df.at[i, "Black-7 IV"] = stdDev
+                    df.at[i, "Black-76 IV"] = stdDev * math.sqrt(TimeToExpiration/365)
+                    df.at[i, "Black-76 IV (Time Independent)"] = stdDev
                     df.at[i, "Black Sholes IV"] = ql.blackFormulaImpliedStdDev(ql.Option.Call, Strike, ForwardPrice, Price, math.exp(-RiskFreeRate * TimeToExpiration/365) )
                     df.at[i, "Black Sholes IV (Time Independent)"] = df.at[i, "Black Sholes IV"]/math.sqrt(TimeToExpiration/365)
 
@@ -302,7 +305,7 @@ async def main():
                 try:
                     while ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, high) < Price:
                         high *= 2
-                    black76price = round(ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, stdDev), 2)
+                    black76price = round(ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365)), 2)
                     priceround = round(Price, 2)
                     while black76price != priceround:
                         if black76price > priceround:
@@ -311,13 +314,14 @@ async def main():
                         else:
                             low = stdDev
                             stdDev = (high + low)/2
-                        black76price = round(ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, stdDev), 2)
+                        black76price = round(ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365)), 2)
                         print(black76price, priceround)
                         previousPrice = black76price
                         if previousPrice == black76price:
                             break
 
-                    df.at[i, "Black-7 IV"] = stdDev
+                    df.at[i, "Black-76 IV"] = stdDev * math.sqrt(TimeToExpiration/365)
+                    df.at[i, "Black-76 IV (Time Independent)"] = stdDev
                     df.at[i, "Black Sholes IV"] = ql.blackFormulaImpliedStdDev(ql.Option.Put, Strike, ForwardPrice, Price, math.exp(-RiskFreeRate * TimeToExpiration/365) )
                     df.at[i, "Black Sholes IV (Time Independent)"] = df.at[i, "Black Sholes IV"]/math.sqrt(TimeToExpiration/365)
 
