@@ -48,7 +48,6 @@ GoodProxy = []
 
 async def priceAPI(Proxy: str, index: int, instrument: str):
     global GoodProxy
-    global Enforcers
     if GoodProxy != []:
         Proxy = GoodProxy[random.randint(0, len(GoodProxy)-1)]
     try:
@@ -79,16 +78,12 @@ async def priceAPI(Proxy: str, index: int, instrument: str):
                         Enforcers.remove(Proxy)
                     if Proxy in GoodProxy:
                         GoodProxy.remove(Proxy)
-                    if len(Enforcers) == 0:
-                        Enforcers = await GetProxies()
                     await priceAPI(Enforcers[random.randint(0, len(Enforcers)-1)], index, instrument)
     except Exception as e:
         if Proxy in Enforcers:
             Enforcers.remove(Proxy)
         if Proxy in GoodProxy:
             GoodProxy.remove(Proxy)
-        if len(Enforcers) == 0:
-            Enforcers = await GetProxies()
         await priceAPI(Enforcers[random.randint(0, len(Enforcers)-1)], index, instrument)
 
 
@@ -101,34 +96,13 @@ async def GabagoolCollect():
     status = GabagoolCollections/(InstrumentsToPlay)
     my_bar.progress(status, text=f"Collecting data... (Estimated Time to Complete: {math.ceil(((time.time()-StartTimeSfCalls)/status)*(1.0-status))} Seconds)")
 
-async def CheckIfProxiesAreValid(proxies: list) -> list:
-    valid_proxies = []
-    async with aiohttp.ClientSession() as session:
-        tasks = []
-        for proxy in proxies:
-            tasks.append(check_proxy(session, proxy))
-        results = await asyncio.gather(*tasks)
-        for proxy, is_valid in zip(proxies, results):
-            if is_valid:
-                valid_proxies.append(proxy)
-    return valid_proxies
-
-async def check_proxy(session, proxy):
-    try:
-        async with session.get("https://test.deribit.com/api/v2/public/get_time", proxy=proxy, timeout=5) as response:
-            return response.status == 200
-    except Exception:
-        return False
-
-async def GetProxies() -> list:
+def GetProxies() -> list:
     try:
         proxies = pd.read_json("https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.json")
-        proxies = proxies["proxy"].to_list()
-        return await CheckIfProxiesAreValid(proxies)
-
+        return proxies["proxy"].to_list()
     except Exception:
         time.sleep(1)
-        return await GetProxies()
+        return GetProxies()
 
 async def GetRiskFreeRate():
     async with aiohttp.ClientSession(raise_for_status=True) as s, s.get("https://home.treasury.gov/sites/default/files/interest-rates/yield.xml") as r:
@@ -162,10 +136,11 @@ async def main():
         progress_text = "Initializing data collection..."
         global my_bar
         my_bar = st.progress(0, text=progress_text)
-        proxies = await GetProxies()
+        proxies = GetProxies()
         global Enforcers
         Enforcers = proxies
         ProxyFailCount = 0
+        OptionsList = None
         global Proxy
         Proxy = ""
         for instance in Enforcers:
@@ -262,7 +237,7 @@ async def main():
 
             if df.iloc[i]["Option Type"] == "call":
                 df.at[i, "Moneyness"] = 1 - df.at[i, "Strike/Spot"]
-                df.at[i, "Fair Spot"] = Strike+Price
+                df.at[i, "Evenness"] = Strike+Price
                 try:
                     df.at[i, "Black Sholes IV"] = ql.blackFormulaImpliedStdDev(ql.Option.Call, Strike, ForwardPrice, Price, math.exp(-RiskFreeRate * TimeToExpiration/365) )
                     df.at[i, "Black Sholes IV (Time Independent)"] = df.at[i, "Black Sholes IV"]/math.sqrt(TimeToExpiration/365)
@@ -298,7 +273,6 @@ async def main():
 
             if df.iloc[i]["Option Type"] == "put":
                 df.at[i, "Moneyness"] =  df.at[i, "Strike/Spot"] - 1
-                df.at[i, "Fair Spot"] = Strike-Price
                 try:
                     df.at[i, "Black Sholes IV"] = ql.blackFormulaImpliedStdDev(ql.Option.Put, Strike, ForwardPrice, Price, math.exp(-RiskFreeRate * TimeToExpiration/365) )
                     df.at[i, "Black Sholes IV (Time Independent)"] = df.at[i, "Black Sholes IV"]/math.sqrt(TimeToExpiration/365)
