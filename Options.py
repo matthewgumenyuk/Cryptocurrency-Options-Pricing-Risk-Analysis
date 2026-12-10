@@ -193,7 +193,8 @@ async def main():
                     Enforcers.remove(instance)
                     ProxyFailCount +=1
         else:
-            Enforcers = [None]
+            global GoodProxy
+            GoodProxy [None]
         if ProxyFailCount == len(proxies):
             st.write(f"Connection to Deribit failed")
             return
