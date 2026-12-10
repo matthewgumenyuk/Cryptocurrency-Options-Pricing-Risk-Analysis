@@ -194,7 +194,7 @@ async def main():
                     ProxyFailCount +=1
         else:
             global GoodProxy
-            GoodProxy [None]
+            GoodProxy = [None]
         if ProxyFailCount == len(proxies):
             st.write(f"Connection to Deribit failed")
             return
