@@ -34,7 +34,11 @@ global SaleTimes
 global StartTimeOfCalls
 global Enforcers
 global EnforcersMIA
+global ReinforcementsSent
 global EachOptionDataRecieved
+
+ReinforcementsSent = False
+HalfWayDone = False
 
 RiskFreeRateByDaysTillMaturity = {
     28: 0.0,
@@ -50,13 +54,17 @@ GoodProxy = []
 async def priceAPI(Proxy: str, index: int, instrument: str):
     global GoodProxy
     global Enforcers
+    global CheckTime
+    if CheckTime + 5 < time.time():
+        await GetMoreProxies()
     if GoodProxy != []:
-        Proxy = GoodProxy[random.randint(0, len(GoodProxy)-1)]
+        Proxy = GoodProxy[0]
     try:
         async with aiohttp.ClientSession() as session:
             async with session.get(f"https://test.deribit.com/api/v2/public/get_last_trades_by_instrument?count=1&instrument_name={instrument}", proxy=Proxy) as response:
                 try:
                     if response.status == 200:
+                        CheckTime = time.time()
                         data = await response.json()
                         if "result" in data.keys():
                             if (data["result"].get("has_more") == True):
@@ -79,7 +87,7 @@ async def priceAPI(Proxy: str, index: int, instrument: str):
                     if Proxy in Enforcers:
                         Enforcers.remove(Proxy)
                     if Enforcers == []:
-                        Enforcers = GetProxies()
+                        await GetMoreProxies()
                     if Proxy in GoodProxy:
                         GoodProxy.remove(Proxy)
                     await priceAPI(Enforcers[random.randint(0, len(Enforcers)-1)], index, instrument)
@@ -87,7 +95,7 @@ async def priceAPI(Proxy: str, index: int, instrument: str):
         if Proxy in Enforcers:
             Enforcers.remove(Proxy)
         if Enforcers == []:
-            Enforcers = GetProxies()
+            await GetMoreProxies()
         if Proxy in GoodProxy:
             GoodProxy.remove(Proxy)
         await priceAPI(Enforcers[random.randint(0, len(Enforcers)-1)], index, instrument)
@@ -98,6 +106,10 @@ async def GabagoolCollect():
     global GabagoolCollections
     global StartTimeSfCalls
     global Enforcers
+    global HalfWayDone
+    if GabagoolCollections >= (InstrumentsToPlay/2) and HalfWayDone == False:
+        HalfWayDone = True
+        await GetMoreProxies()
     if GabagoolCollections < InstrumentsToPlay:
         GabagoolCollections += 1
     status = GabagoolCollections/(InstrumentsToPlay)
@@ -111,6 +123,24 @@ async def GetProxies() -> list:
     except Exception:
         await asyncio.sleep(1)
         return await GetProxies()
+
+async def GetMoreProxies() -> list:
+    global Enforcers
+    global ReinforcementsSent
+    if ReinforcementsSent == False:
+        ReinforcementsSent = True
+        try:
+            proxies = pd.read_json("https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.json")
+            proxies2 = pd.read_json("https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/https/data.json")
+            Recruits = proxies["proxy"].to_list() + proxies2["proxy"].to_list()
+            for i in Recruits:
+                if i not in Enforcers:
+                    Enforcers.append(i)
+            ReinforcementsSent = False
+        except Exception:
+            await asyncio.sleep(1)
+            ReinforcementsSent = False
+            await GetMoreProxies()
 
 async def GetRiskFreeRate():
     async with aiohttp.ClientSession(raise_for_status=True) as s, s.get("https://home.treasury.gov/sites/default/files/interest-rates/yield.xml") as r:
@@ -137,6 +167,7 @@ def BachelierPut(S, K, T, sigma):
     return ((S-K) * stats.norm.cdf(-d) - sigma * math.sqrt(T) * stats.norm.pdf(d))
 
 async def main():
+    global CheckTime
     calls = None
     puts = None
     df = None
@@ -145,23 +176,28 @@ async def main():
         global my_bar
         my_bar = st.progress(0, text=progress_text)
         proxies = await GetProxies()
-        global Enforcers
+        global Enforcers      
         Enforcers = proxies
         ProxyFailCount = 0
         OptionsList = None
         global Proxy
         Proxy = ""
-        for instance in Enforcers:
-            OptionsList = requests.get(url = "https://test.deribit.com/api/v2/public/get_instruments?currency=BTC&expired=false&kind=option", proxies = dict(zip("http", instance)))
-            if OptionsList.status_code == 200:
-                Proxy = instance
-                break
-            else:
-                Enforcers.remove(instance)
-                ProxyFailCount +=1
+        OptionsList = requests.get(url = "https://test.deribit.com/api/v2/public/get_instruments?currency=BTC&expired=false&kind=option")
+        if OptionsList.status_code != 200:
+            for instance in Enforcers:
+                OptionsList = requests.get(url = "https://test.deribit.com/api/v2/public/get_instruments?currency=BTC&expired=false&kind=option", proxies = dict(zip("http", instance)))
+                if OptionsList.status_code == 200:
+                    Proxy = instance
+                    break
+                else:
+                    Enforcers.remove(instance)
+                    ProxyFailCount +=1
+        else:
+            Enforcers = [None]
         if ProxyFailCount == len(proxies):
             st.write(f"Connection to Deribit failed")
             return
+        
         OptionsList = json.loads(OptionsList.text)["result"]
         instruments = []
         strikes = []
@@ -170,10 +206,15 @@ async def main():
         NumberofInstruments = 0
         tasks = []
         
-
+        global ToDoList
+        ToDoList = []
         for i in OptionsList:
             if i.get("counter_currency") == "USD":
-                tasks.append(priceAPI(Enforcers[random.randint(0, len(Enforcers)-1)], NumberofInstruments, i.get("instrument_name")))
+                if NumberofInstruments >= len(Enforcers):
+                    tasks.append(priceAPI(Enforcers[random.randint(0, len(Enforcers)-1)], NumberofInstruments, i.get("instrument_name")))
+                else:
+                    tasks.append(priceAPI(Enforcers[NumberofInstruments], NumberofInstruments, i.get("instrument_name")))
+                ToDoList.append(["", NumberofInstruments, i.get("instrument_name")])
                 instruments.append(i.get("instrument_name"))
                 strikes.append(i.get("strike"))
                 options.append(i.get("option_type"))
@@ -207,6 +248,7 @@ async def main():
         tasks.append(GetRiskFreeRate())
         my_bar.progress(0, text="Starting API Calls...")
         StartTimeSfCalls = time.time()
+        CheckTime = time.time()
         await asyncio.gather(*tasks)
         
         df = pd.DataFrame({
@@ -252,17 +294,16 @@ async def main():
                 try:
                     while ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, high) < Price:
                         high *= 2
-                    black76price = round(ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365)), 2)
-                    priceround = round(Price, 2)
-                    while black76price != priceround:
-                        if black76price > priceround:
+                    black76price = ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365))
+                    while black76price != Price:
+                        if black76price > Price:
                             high = stdDev
                             stdDev = (high + low)/2
                         else:
                             low = stdDev
                             stdDev = (high + low)/2
-                        black76price = round(ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365)), 2)
-                        print(black76price, priceround)
+                        black76price = ql.blackFormula(ql.Option.Call, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365))
+                        print(black76price, Price)
                         if previousPrice == black76price:
                             break
                         previousPrice = black76price
@@ -305,17 +346,16 @@ async def main():
                 try:
                     while ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, high) < Price:
                         high *= 2
-                    black76price = round(ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365)), 2)
-                    priceround = round(Price, 2)
-                    while black76price != priceround:
-                        if black76price > priceround:
+                    black76price = ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365))
+                    while black76price != Price:
+                        if black76price > Price:
                             high = stdDev
                             stdDev = (high + low)/2
                         else:
                             low = stdDev
                             stdDev = (high + low)/2
-                        black76price = round(ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365)), 2)
-                        print(black76price, priceround)
+                        black76price = ql.blackFormula(ql.Option.Put, Strike, ForwardPrice, stdDev*math.sqrt(TimeToExpiration/365))
+                        print(black76price, Price)
                         if previousPrice == black76price:
                             break
                         previousPrice = black76price
