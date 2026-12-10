@@ -55,8 +55,6 @@ async def priceAPI(Proxy: str, index: int, instrument: str):
     global GoodProxy
     global Enforcers
     global CheckTime
-    if CheckTime + 5 < time.time():
-        await GetMoreProxies()
     if GoodProxy != []:
         Proxy = GoodProxy[0]
     try:
